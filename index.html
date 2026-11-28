@@ -214,6 +214,9 @@ ul{list-style:none;margin:0;padding:0}
 .tx{flex:1;min-width:0;overflow-wrap:anywhere;text-align:left;font-size:18px;line-height:1.5}
 .task.done .tx{text-decoration:line-through;text-decoration-thickness:2px}
 .clk{padding:0 22px 18px;font:300 26px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#cstat{min-height:22px;margin-top:6px;color:var(--muted);font-size:15px}
+.crow{display:flex;justify-content:space-between;padding:3px 0}
+.cnone{color:var(--muted);font-size:15px}
 </style>
 </head>
 <body>
@@ -239,6 +242,8 @@ ul{list-style:none;margin:0;padding:0}
       <div class="rng" id="tvolrow"><input id="tvol" type="range" min="5" max="100" step="5" aria-label="Ticking volume"><output id="tvolv"></output></div>
       <button class="act" id="rst">Reset today’s focus time</button>
       <button class="act" id="fs">Full screen</button>
+      <button class="act" id="cam">Camera check: Off</button>
+      <label class="chk"><input type="checkbox" id="camdown">Looking down with no book in view = phone</label>
       <h2 class="mt">Look</h2>
       <div style="font-size:15px;margin-bottom:8px">Theme <span id="tname" style="color:var(--muted)"></span></div>
       <div class="cz" id="themes" role="group" aria-label="Theme"></div>
@@ -289,6 +294,8 @@ ul{list-style:none;margin:0;padding:0}
       <div>Today</div>
       <div class="big" id="fbig">0 min</div>
       <div id="fsess"></div>
+      <div class="shrow"><h2 class="sh">Camera log</h2></div>
+      <div id="fcam"></div>
       <div class="shrow"><h2 class="sh">Time per task</h2><button class="clr" id="clrlog" title="Clear today’s focus log">Clear</button></div>
       <div id="sum"></div>
     </div>
@@ -298,6 +305,9 @@ ul{list-style:none;margin:0;padding:0}
       <div id="clock" role="button" tabindex="0">25:00</div>
       <div id="now"></div>
       <div id="hint"></div>
+      <div id="cstat" role="status" title="Tap for camera preview and debug info" style="cursor:pointer"></div>
+      <div id="cdbg" class="cnone"></div>
+      <video id="cv" autoplay muted playsinline style="position:fixed;left:-9999px;width:320px;height:240px"></video>
       <div id="msg" role="status"></div>
     </section>
     <section class="todo" aria-label="To-do list">
@@ -343,7 +353,7 @@ function load(){
   if(!S.ui.wall)S.ui.wall={type:"text",h24:false,sec:true,date:false};  // wall clock: 12h with seconds, like before
   // Older saves used "12"/"24" as the type; turn those into Classic + the 24-hour switch.
   if(S.ui.wall.type==="12"||S.ui.wall.type==="24"){S.ui.wall.h24=S.ui.wall.type==="24";S.ui.wall.type="text";}
-  if(S.day!==today()){S.day=today();S.focusSec=0;S.sessions=0;S.items={};}
+  if(S.day!==today()){S.day=today();S.focusSec=0;S.cam={};S.sessions=0;S.items={};}
 }
 function save(){
   // Remember whether the timer is running, so a reload or a closed tab picks up where it left off.
@@ -443,14 +453,19 @@ function step(){
   const now=Date.now();
   // Stopwatch time on a task counts as focus time too.
   const d=(now-lastTick)/1000;
-  if(S.mode==="focus"||sw)S.focusSec+=d;
+  const on=S.mode==="focus"||sw;
+  if(on&&camLive){S.cam=S.cam||{};const k=camState==="ok"?"study":camState;S.cam[k]=(S.cam[k]||0)+d;}   // camera log: time per status
+  if(on&&!phoneOn)S.focusSec+=d;   // not studying: no focus time
   // Add the time to this task's entry in today's summary.
-  if(sw){
+  if(sw&&!phoneOn){
     const it=S.items[sw.id]||(S.items[sw.id]={text:sw.text,sec:0,slot:Object.keys(S.items).length});
     it.sec+=d;
   }
   lastTick=now;
   if(sw){
+    // Camera says you're not studying: hold the stopwatch too, so the task's total
+    // matches the task log (which skips that time).
+    if(phoneOn)swBase+=d*1000;
     swSec=Math.floor((now-swBase)/1000);
     if(swSec!==shown){
       shown=swSec;
@@ -475,10 +490,19 @@ function renderTime(){
   $("#clock").innerHTML=timerHTML((S.ui&&S.ui.clock)||"thin",secs,frac);
   document.title=running?t+(sw?" "+sw.text:S.mode==="focus"?" Focus":" Break"):"Focus Timer";
 }
+function renderCam(){
+  const el=$("#fcam"),c=S.cam||{};el.textContent="";
+  const rows=[["study","🙂 Studying"],["read","📖 Reading"],["phone","📱 Phone"],["away","👤 Away from desk"],["turned","↔️ Looking away"],["sleepy","😴 Eyes closed"]];
+  if(!rows.some(r=>c[r[0]]>=1)){const n=document.createElement("div");n.className="cnone";n.textContent="Turn on Camera check and start the timer to log your study time.";el.append(n);return;}
+  rows.forEach(([k,t])=>{
+    const sec=c[k]||0,r=document.createElement("div"),a=document.createElement("span"),b=document.createElement("span");
+    r.className="crow";a.textContent=t;b.textContent=sec<60?Math.round(sec)+" s":hm(sec);r.append(a,b);el.append(r);
+  });
+}
 function renderStat(){
   $("#fbig").textContent=hm(S.focusSec);
   $("#fsess").textContent=S.sessions+(S.sessions===1?" session":" sessions")+" finished";
-  renderSummary();
+  renderCam();renderSummary();
 }
 
 // ---- Today's summary: donut chart + list of time per task ----
@@ -544,9 +568,10 @@ function renderTasks(){
     addThrow(li,t);
     const cb=document.createElement("button");
     cb.className="tc"+(sw&&sw.id===t.id?" on":"");cb.innerHTML=CLOCK;
-    const has=(t.elapsed||0)>0;
-    cb.setAttribute("aria-label",(has?"Continue timing ":"Start timing ")+t.text);
-    cb.title=has?"Continue from "+fmt(t.elapsed):"Start timer";
+    const has=(t.elapsed||0)>0,timing=sw&&sw.id===t.id;
+    // While this task is being timed, the button stops it, so say so.
+    cb.setAttribute("aria-label",(timing?"Stop timing ":has?"Continue timing ":"Start timing ")+t.text);
+    cb.title=timing?"Stop timer":has?"Continue from "+fmt(t.elapsed):"Start timer";
     cb.onclick=()=>startTask(t);
     li.append(cb,tx);
     // Total time on this task so far: where its stopwatch will carry on from.
@@ -710,9 +735,9 @@ $("#clrlog").onclick=()=>{
     return;
   }
   clearTimeout(clrTimer);b.classList.remove("arm");b.textContent="Clear";
-  S.focusSec=0;S.sessions=0;S.items={};save();renderAll();
+  S.focusSec=0;S.cam={};S.sessions=0;S.items={};save();renderAll();
 };
-$("#rst").onclick=()=>{S.focusSec=0;S.sessions=0;S.items={};save();renderAll();};
+$("#rst").onclick=()=>{S.focusSec=0;S.cam={};S.sessions=0;S.items={};save();renderAll();};
 
 // The menu is a full-screen floating panel. Move it to <body> so moving/resizing the
 // top icons in Edit layout can't shift or shrink it.
@@ -976,7 +1001,7 @@ function wordsText(d){
 
 function tickClock(){
   // Past midnight with the app still open: start a fresh day for the log.
-  if(S.day!==today()){S.day=today();S.focusSec=0;S.sessions=0;S.items={};save();renderStat();}
+  if(S.day!==today()){S.day=today();S.focusSec=0;S.cam={};S.sessions=0;S.items={};save();renderStat();}
   const w=(S.ui&&S.ui.wall)||{type:"text",h24:false,sec:true,date:false},d=new Date();
   $("#clk").style.display=w.type==="off"?"none":"";
   if(w.type!=="off")$("#clkt").innerHTML=wallHTML(w,d);
@@ -1071,6 +1096,204 @@ function setupPicker(groupSel,barSel,getCur,setCur,getPick,setPick){
 const syncT=setupPicker("#clockstyle","#tact",()=>S.ui.clock,v=>{S.ui.clock=v;},()=>tHover,v=>{tHover=v;});
 const syncW=setupPicker("#wallstyle","#wact",()=>S.ui.wall.type,v=>{S.ui.wall.type=v;},()=>wHover,v=>{wHover=v;});
 tickClock();setInterval(tickClock,1000);
+
+// ---- Camera focus check: face + phone + book detection. Runs on this device; video never leaves it. ----
+// How it works, about 15 times a second:
+//   1. A face model gives face points + "blendshapes" (how closed the eyes are, where they look).
+//   2. Every 2nd check, an object model looks for a phone, a book or a person.
+//   3. Each check gives a guess (raw state). A state only takes over once it wins most of the
+//      checks over a short window, so one odd frame can't flip it, but real changes show in ~1 s.
+// Tune here. hold = seconds of recent checks looked at; share = how many of them must agree.
+const CAM={
+  fps:15,          // checks per second
+  objEvery:2,      // run the phone/book detector on every Nth check (it's the slower model)
+  hold:{phone:.5,turned:.8,away:1.2,sleepy:1.5,read:.6,ok:.5},
+  share:.7,
+  phone:.35,book:.35,person:.4,   // object detector confidence needed
+  yaw:.12,         // nose moved sideways from your normal spot (share of face width) = head turned
+  side:.55,        // eyes looking to the side
+  up:.5,           // eyes looking up
+  down:.4,         // eyes looking down = reading (or phone, see the menu switch)
+  tilt:.08,        // head tilted down from your normal position
+  blink:.55,       // eyes closed...
+  blinkDown:.8     // ...stricter while looking down, because the eyelids drop when you read
+};
+const CAM_TXT={phone:"📱 Phone detected",away:"👤 Away from desk",turned:"↔️ Looking away",sleepy:"😴 Eyes closed",ok:"🙂 Studying",read:"📖 Reading"};
+const CAM_OFF={phone:1,away:1,turned:1,sleepy:1};   // states that pause focus time
+const CAM_HIDE="position:fixed;left:-9999px;width:320px;height:240px";
+const CAM_SHOW="position:fixed;right:12px;bottom:70px;width:200px;height:150px;z-index:9;border-radius:8px;transform:scaleX(-1)";
+const MP="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const MP_MODELS="https://storage.googleapis.com/mediapipe-models/";
+// phoneOn = "not studying right now" (read by the timer); camState = what the status line shows.
+let phoneOn=false,offKind="",camState="ok",camStream=null,camLive=false,camDebug=false;
+let faceModel=null,objModel=null,camModelsP=null,camTicker=null,camBeepAt=0;
+// camStarting = start-up in progress. Each start gets a number (camRun); tapping the button
+// again while starting cancels it, and the older start notices it's stale after each wait.
+let camStarting=false,camRun=0;
+
+// Load both models once (in parallel with the camera starting). Uses the graphics card when it
+// can, which is several times faster; falls back to the processor if that fails.
+function loadCamModels(){
+  if(camModelsP)return camModelsP;
+  camModelsP=(async()=>{
+    const V=await import(MP+"/vision_bundle.mjs");
+    const fs=await V.FilesetResolver.forVisionTasks(MP+"/wasm");
+    const make=async(Task,o)=>{
+      try{return await Task.createFromOptions(fs,{...o,baseOptions:{...o.baseOptions,delegate:"GPU"}});}
+      catch(e){console.warn("Camera check: graphics card not available, using the processor",e);
+        return Task.createFromOptions(fs,{...o,baseOptions:{...o.baseOptions,delegate:"CPU"}});}
+    };
+    const [face,obj]=await Promise.all([
+      make(V.FaceLandmarker,{baseOptions:{modelAssetPath:MP_MODELS+"face_landmarker/face_landmarker/float16/1/face_landmarker.task"},
+        runningMode:"VIDEO",numFaces:1,outputFaceBlendshapes:true}),
+      make(V.ObjectDetector,{baseOptions:{modelAssetPath:MP_MODELS+"object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite"},
+        runningMode:"VIDEO",scoreThreshold:.25,maxResults:6,categoryAllowlist:["cell phone","book","person"]})
+    ]);
+    faceModel=face;objModel=obj;
+  })();
+  camModelsP.catch(()=>{camModelsP=null;});   // a failed download can be retried next time
+  return camModelsP;
+}
+async function camOn(){
+  const run=++camRun;camStarting=true;
+  const stale=()=>run!==camRun;
+  $("#cam").textContent="Camera check: starting… (tap to cancel)";
+  let step="camera";
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("Camera needs https:// or localhost");
+    $("#cstat").textContent="Starting camera…";
+    const models=loadCamModels();models.catch(()=>{});   // start downloading now, don't wait for the camera
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:640,height:480,frameRate:{ideal:30}}});
+    if(stale()){st.getTracks().forEach(t=>t.stop());return;}   // cancelled while asking: let go of the camera
+    camStream=st;
+    const v=$("#cv");v.srcObject=camStream;await v.play();
+    if(stale())return;
+    step="model";
+    if(!faceModel||!objModel){$("#cstat").textContent="Loading models… (first time takes a while)";await models;}
+    if(stale())return;   // cancelled while the models loaded (camOff already stopped the camera)
+    camStarting=false;camReset();camLive=true;
+    $("#cam").textContent="Camera check: On";$("#cstat").textContent="Looking…";
+    // The checks are timed by a tiny background worker: unlike a normal page timer, the
+    // browser doesn't slow it down to once a second when this tab is in the background.
+    if(!camTicker){
+      camTicker=new Worker(URL.createObjectURL(new Blob(
+        ["let t;onmessage=e=>{clearInterval(t);if(e.data)t=setInterval(()=>postMessage(0),e.data);}"],{type:"text/javascript"})));
+      camTicker.onmessage=camLook;
+    }
+    camTicker.postMessage(Math.round(1000/CAM.fps));
+  }catch(e){
+    if(stale())return;
+    camOff();
+    const why=(e&&(e.name==="NotAllowedError"?"Camera permission was blocked":e.name==="NotFoundError"?"No camera found":e.message||e.name))||"unknown error";
+    $("#cstat").textContent="Camera check failed ("+step+"): "+why;
+    console.error("Camera check",e);
+  }
+}
+function camOff(){
+  camRun++;camStarting=false;camLive=false;   // also cancels a start that's still loading
+  if(camTicker)camTicker.postMessage(0);
+  if(camStream)camStream.getTracks().forEach(t=>t.stop());
+  camStream=null;phoneOn=false;offKind="";camState="ok";$("#cdbg").textContent="";
+  $("#cstat").textContent="";$("#cam").textContent="Camera check: Off";
+}
+
+// ---- Per-check state ----
+let camHist=[],camFrame=0,camTs=0,camVidT=-1,camSince=0,camObj={t:-1e9,phone:0,book:0,person:0,list:[]};
+let camBase=null,camLastFace={t:-1e9,down:false},camMs=0;
+function camReset(){
+  camHist=[];camFrame=0;camVidT=-1;camSince=Date.now();camBase=null;camState="ok";offKind="";phoneOn=false;
+  camObj={t:-1e9,phone:0,book:0,person:0,list:[]};camLastFace={t:-1e9,down:false};
+}
+function camLook(){
+  if(!camLive||!faceModel||!objModel)return;
+  const v=$("#cv");
+  if(v.readyState<2||v.currentTime===camVidT)return;   // no new camera frame yet
+  camVidT=v.currentTime;
+  const t0=performance.now(),now=Date.now();
+  camTs=Math.max(camTs+1,t0);                          // models need ever-increasing timestamps
+  try{
+    // 1. Objects (every few checks). A sighting stays valid for a moment, so the checks in
+    //    between still know a phone is there.
+    if(camFrame++%CAM.objEvery===0){
+      const r=objModel.detectForVideo(v,camTs),best={phone:0,book:0,person:0};
+      (r.detections||[]).forEach(d=>{const c=d.categories[0];if(!c)return;
+        const k=c.categoryName==="cell phone"?"phone":c.categoryName;if(k in best)best[k]=Math.max(best[k],c.score);});
+      camObj={t:now,...best,list:(r.detections||[]).map(d=>d.categories[0]).filter(Boolean)};
+    }
+    const fresh=now-camObj.t<500;
+    const phone=fresh&&camObj.phone>CAM.phone,book=fresh&&camObj.book>CAM.book,person=now-camObj.t<1000&&camObj.person>CAM.person;
+    // 2. Face.
+    const f=faceModel.detectForVideo(v,camTs);
+    let raw="ok",dbg="";
+    const downIsPhone=!!(S.ui&&S.ui.camDown);
+    const lookDown=()=>book||!downIsPhone?"read":"phone";
+    if(!f.faceLandmarks.length){
+      // No face. Body still there? Then the head is turned away or bent far down, not gone.
+      if(phone)raw="phone";
+      else if(person)raw=now-camLastFace.t<1500&&camLastFace.down?lookDown():"turned";
+      else raw="away";
+      dbg="no face"+(person?" · person seen":"");
+    }else{
+      const l=f.faceLandmarks[0];
+      const w=l[454].x-l[234].x,yaw=w?(l[1].x-l[234].x)/w:.5;              // nose between the cheeks (.5 = straight)
+      const h=l[152].y-l[168].y,tilt=h?(l[1].y-l[168].y)/h:.4;            // nose between brow and chin (bigger = head down)
+      const bs=f.faceBlendshapes[0]?f.faceBlendshapes[0].categories:[];
+      const sc=n=>(bs.find(c=>c.categoryName===n)||{score:0}).score;
+      const avg=(a,b)=>(sc(a)+sc(b))/2;
+      const blink=avg("eyeBlinkLeft","eyeBlinkRight"),down=avg("eyeLookDownLeft","eyeLookDownRight"),up=avg("eyeLookUpLeft","eyeLookUpRight");
+      const side=Math.max(avg("eyeLookOutLeft","eyeLookInRight"),avg("eyeLookInLeft","eyeLookOutRight"));
+      // Your "normal" head position, learned while you look ahead, so a camera that sits off to
+      // one side or below your face doesn't count as looking away.
+      if(!camBase)camBase={yaw:Math.min(.62,Math.max(.38,yaw)),tilt};
+      const dy=yaw-camBase.yaw,dt=tilt-camBase.tilt;
+      const lookingDown=down>CAM.down||dt>CAM.tilt;
+      const closed=blink>(down>.35?CAM.blinkDown:CAM.blink);
+      if(phone)raw="phone";
+      else if(closed)raw="sleepy";
+      else if(Math.abs(dy)>CAM.yaw||side>CAM.side||up>CAM.up)raw="turned";
+      else if(lookingDown)raw=lookDown();
+      if(raw==="ok"&&Math.abs(dy)<CAM.yaw/2){            // calm and facing ahead: nudge the baseline
+        camBase.yaw+=(yaw-camBase.yaw)*.02;camBase.tilt+=(tilt-camBase.tilt)*.02;
+      }
+      camLastFace={t:now,down:lookingDown};
+      const sg=x=>(x>=0?"+":"")+x.toFixed(2);
+      dbg="turn "+sg(dy)+" · tilt "+sg(dt)+" · down "+down.toFixed(2)+" · side "+side.toFixed(2)+" · up "+up.toFixed(2)+" · blink "+blink.toFixed(2);
+    }
+    // 3. Vote over the last moments. A new state wins when it holds most of its window.
+    camHist.push({t:now,s:raw});
+    while(camHist.length&&camHist[0].t<now-3000)camHist.shift();
+    const share=(s,sec)=>{let n=0,k=0;for(const x of camHist)if(x.t>=now-sec*1000){n++;if(x.s===s)k++;}return n>=3?k/n:0;};
+    for(const s of ["phone","sleepy","away","turned","read","ok"]){
+      if(s===camState||now-camSince<CAM.hold[s]*800)continue;   // need (nearly) a full window of checks first
+      if(share(s,CAM.hold[s])>=CAM.share){camSet(s);break;}
+    }
+    camMs+=(performance.now()-t0-camMs)*.1;                    // average time per check
+    const camFps=camHist.filter(x=>x.t>now-1000).length;           // checks in the last second
+    $("#cstat").textContent=CAM_TXT[camState]+(camState==="ok"&&book?" (book)":"");
+    $("#cdbg").textContent=camDebug?"now: "+raw+" · "+Math.round(camFps)+" checks/s · "+Math.round(camMs)+" ms · "+dbg+
+      " · seen: "+(camObj.list.map(c=>c.categoryName+" "+c.score.toFixed(2)).join(", ")||"nothing"):"";
+  }catch(e){console.error("Camera check",e);}
+}
+function camSet(s){
+  camState=s;camSince=Date.now();
+  const want=CAM_OFF[s]?s:"";
+  if(want===offKind)return;
+  offKind=want;phoneOn=!!want;
+  // Warn during a focus session, and also while timing a task during a break.
+  if(want&&running&&(S.mode==="focus"||sw)){
+    if(Date.now()-camBeepAt>8000){camBeepAt=Date.now();beep();}   // at most one chime every 8 s
+    notice(CAM_TXT[want]+". Focus time is paused.");
+  }
+}
+$("#cstat").onclick=()=>{
+  if(!camStream&&!camDebug)return;   // camera off: nothing to preview (avoids an empty black box)
+  camDebug=!camDebug;$("#cv").style.cssText=camDebug?CAM_SHOW:CAM_HIDE;if(!camDebug)$("#cdbg").textContent="";
+};
+// On, or still starting → turn off / cancel. Off → start.
+$("#cam").onclick=()=>(camLive||camStarting)?camOff():camOn();
+// Menu switch: when you look down and no book is seen, count it as reading (default) or as phone use.
+$("#camdown").checked=!!(S.ui&&S.ui.camDown);
+$("#camdown").onchange=e=>{S.ui.camDown=e.target.checked;save();};
 
 // ---- Installed-app support ----
 // Keep the phone's status bar / window title bar the same colour as the chosen theme.

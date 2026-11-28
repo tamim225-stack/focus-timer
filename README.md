@@ -1,12 +1,15 @@
 # Focus Timer
 
-A calm focus timer you can install like an app on your phone or computer. It works fully offline.
+A calm focus timer you can install like an app on your phone or computer. It works fully offline (except the first use of Camera check).
+
+**Open or install it:** https://tamim225-stack.github.io/focus-timer/
 
 - Tap the big time to start or pause. Focus sessions are followed by short and long breaks.
 - To-do list: tap a task to cross it off, double-tap to rename it, and throw a crossed-off task away to delete it.
 - The clock icon next to a task runs a stopwatch for it, which continues from where you last stopped.
 - Task log: a daily pie chart of time spent per task.
 - Themes, 7 timer styles, 11 wall-clock styles, a ticking sound, a fade setting and a movable, resizable layout.
+- Camera check (optional, menu → Camera check): notices within about a second if you're reading, on your phone, looking away, closing your eyes or away from the desk, and pauses focus time while you're not studying. The video is processed on your device and never uploaded. The first use needs internet to download the detection models (about 11 MB). Tap the status line under the timer for a small preview and live numbers.
 
 ## Install it
 

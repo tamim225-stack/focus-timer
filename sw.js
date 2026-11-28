@@ -1,6 +1,6 @@
 // Service worker: keeps a copy of the app on the device so it opens and works with no internet.
 // When you publish a new version, bump VERSION so devices pick up the update.
-const VERSION = "focus-timer-v1";
+const VERSION = "focus-timer-v2";
 const FILES = [
   "./",
   "./index.html",
